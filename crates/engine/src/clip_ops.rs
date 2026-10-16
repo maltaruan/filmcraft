@@ -249,7 +249,15 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
             },
         ),
         spec("clip.fitToFrame", "Fit to frame", &["Clip", "Video Options"], None, r#"{"clips":[id]?}"#, has_selection, |s, p| fit_fill(s, p, false)),
-        spec("clip.fillFrame", "Fill frame", &["Clip", "Video Options"], None, r#"{"clips":[id]?}"#, has_selection, |s, p| fit_fill(s, p, true)),
+        spec(
+            "clip.fillFrame",
+            "Fill frame",
+            &["Clip", "Video Options"],
+            None,
+            r#"{"clips":[id]?,"focus":[x,y]? (0–1 of the picture: the point to keep nearest the frame centre)}"#,
+            has_selection,
+            |s, p| fit_fill(s, p, true),
+        ),
         spec("clip.breakoutToMono", "Breakout to Mono", &["Clip", "Audio Options"], None, r#"{"items":[id]?}"#, has_audio_items, breakout_to_mono),
         spec("clip.extractAudio", "Extract Audio", &["Clip", "Audio Options"], None, r#"{"items":[id]?,"dir":str?}"#, has_extractable, extract_audio),
         spec("clip.replaceFromSource", "From Source Monitor", &["Clip", "Replace With Clip"], None, r#"{"clips":[id]?}"#, can_replace_from_source, |s, p| {
