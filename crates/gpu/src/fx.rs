@@ -57,6 +57,7 @@ const OP_BOKEH_BOOST: u32 = 33;
 const OP_BOKEH: u32 = 34;
 const OP_BOKEH_UP: u32 = 35;
 const OP_THREE_WAY: u32 = 36;
+const OP_LUT3: u32 = 37;
 
 type Target = (wgpu::Texture, wgpu::TextureView);
 
@@ -72,6 +73,9 @@ pub(crate) struct FxStage {
     frames: u32,
     /// Working textures created so far (a steady stream of frames creates none).
     created: u64,
+    /// Lumetri colour tables, uploaded once per table id and dropped when a frame doesn't use them.
+    luts: HashMap<u64, wgpu::TextureView>,
+    luts_used: HashSet<u64>,
 }
 
 /// One compute pass of a job.
@@ -105,6 +109,8 @@ struct Step {
     /// Bokeh Blur's gather: its kernel (`filmcraft_render::vfx::bokeh_kernel`), read as the aux
     /// texture.
     kernel: Vec<(i32, i32, f32)>,
+    /// A colour-table pass: the table, read through `aux`.
+    lut: Option<std::sync::Arc<filmcraft_render::gpufx::Lut3>>,
 }
 
 fn step(code: u32, i1: [u32; 4], p: &[f32]) -> Step {
@@ -112,7 +118,7 @@ fn step(code: u32, i1: [u32; 4], p: &[f32]) -> Step {
     for (d, s) in q.iter_mut().zip(p) {
         *d = *s;
     }
-    Step { run: false, code, i1, p: q, combine: false, unsharp_blur: false, kernel: Vec::new() }
+    Step { run: false, code, i1, p: q, combine: false, unsharp_blur: false, kernel: Vec::new(), lut: None }
 }
 
 /// Texels a row of a kernel texture holds.
@@ -282,6 +288,7 @@ fn steps(op: &FxOp, w: u32, h: u32) -> Vec<Step> {
             vround,
             vfeather,
             aspect,
+            lut,
             ..
         } => {
             let ge = [gains[0] * exposure, gains[1] * exposure, gains[2] * exposure];
@@ -320,6 +327,11 @@ fn steps(op: &FxOp, w: u32, h: u32) -> Vec<Step> {
                 0.0,
             ];
             out.push(step(OP_LUMETRI, [*creative_on as u32, *vignette_on as u32, 0, 0], &p));
+            if let Some(l) = lut {
+                let mut s = step(OP_LUT3, [l.n as u32, 0, 0, 0], &[]);
+                s.lut = Some(l.clone());
+                out.push(s);
+            }
         }
     }
     out
@@ -407,7 +419,18 @@ impl FxStage {
             multiview_mask: None,
             cache: None,
         });
-        Self { px: compute("fx_px"), run: compute("fx_run"), bgl, source, pool: HashMap::new(), used: HashSet::new(), frames: 0, created: 0 }
+        Self {
+            px: compute("fx_px"),
+            run: compute("fx_run"),
+            bgl,
+            source,
+            pool: HashMap::new(),
+            used: HashSet::new(),
+            frames: 0,
+            created: 0,
+            luts: HashMap::new(),
+            luts_used: HashSet::new(),
+        }
     }
 
     /// Start a frame: pooled textures of sizes no layer uses by [`end_frame`](Self::end_frame)
@@ -416,6 +439,7 @@ impl FxStage {
     pub(crate) fn begin_frame(&mut self) {
         if self.frames == 0 {
             self.used.clear();
+            self.luts_used.clear();
         }
         self.frames = self.frames.saturating_add(1);
     }
@@ -425,12 +449,55 @@ impl FxStage {
         if self.frames == 0 {
             let used = &self.used;
             self.pool.retain(|k, _| used.contains(k));
+            let used = &self.luts_used;
+            self.luts.retain(|k, _| used.contains(k));
         }
     }
 
     #[cfg(test)]
     pub(crate) fn created(&self) -> u64 {
         self.created
+    }
+
+    /// The texture of a colour table: `n`² × `n` RGBA32F texels, red + blue·n along x, green
+    /// along y (the layout `fx.wgsl` `lut3` reads).
+    fn lut_view(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, l: &filmcraft_render::gpufx::Lut3) -> wgpu::TextureView {
+        self.luts_used.insert(l.id);
+        if let Some(v) = self.luts.get(&l.id) {
+            return v.clone();
+        }
+        let n = l.n as u32;
+        let mut texels = Vec::with_capacity(l.data.len() * 16);
+        for g in 0..l.n {
+            for b in 0..l.n {
+                for r in 0..l.n {
+                    let c = l.data[r + g * l.n + b * l.n * l.n];
+                    for v in [c[0], c[1], c[2], 1.0f32] {
+                        texels.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+        }
+        let size = wgpu::Extent3d { width: n * n, height: n, depth_or_array_layers: 1 };
+        let t = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("filmcraft-fx-lut"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FX_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &texels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * n * 16), rows_per_image: Some(n) },
+            size,
+        );
+        let v = t.create_view(&Default::default());
+        self.luts.insert(l.id, v.clone());
+        v
     }
 
     /// No working textures held.
@@ -496,9 +563,11 @@ impl FxStage {
             let keep = if s.unsharp_blur || s.combine { orig } else { None };
             let dst = (0..n).find(|k| *k != cur && Some(*k) != keep)?;
             let kernel = (!s.kernel.is_empty()).then(|| kernel_texture(device, queue, &s.kernel));
-            let aux = match (s.combine, orig, &kernel) {
-                (true, Some(o), _) => views.get(o)?,
-                (_, _, Some(k)) => k,
+            let lut_aux = s.lut.as_ref().map(|l| self.lut_view(device, queue, l));
+            let aux = match (&lut_aux, s.combine, orig, &kernel) {
+                (Some(v), _, _, _) => v,
+                (None, true, Some(o), _) => views.get(o)?,
+                (None, _, _, Some(k)) => k,
                 _ => dummy,
             };
             let mut bytes = Vec::with_capacity(128);
