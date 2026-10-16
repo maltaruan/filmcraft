@@ -551,3 +551,32 @@ fn a_yuv8_picture_with_short_planes_converts_without_panicking() {
     assert!(row(3)[16..].iter().all(|v| *v == 0.0), "the rest of that row is transparent: {:?}", row(3));
     assert!((4..8).all(|y| row(y).iter().all(|v| *v == 0.0)), "rows without luma are transparent");
 }
+
+/// The tiled turn gives what the per-pixel definition gives, on planes larger than a tile
+/// and not a multiple of it, for 1- and 4-element pixels.
+#[test]
+fn tiled_rotation_matches_the_pixel_definition() {
+    for (w, h, n) in [(150usize, 97usize, 1usize), (65, 130, 4), (1, 70, 1)] {
+        let src: Vec<u16> = (0..w * h * n).map(|i| (i % 65_521) as u16).collect();
+        for q in 1..=3u8 {
+            let got = rotate_plane(&src, w, h, n, q);
+            let ow = if q % 2 == 1 { h } else { w };
+            let oh = w * h / ow;
+            let mut want = vec![0u16; w * h * n];
+            for oy in 0..oh {
+                for ox in 0..ow {
+                    let (x, y) = match q {
+                        1 => (oy, h - 1 - ox),
+                        2 => (w - 1 - ox, h - 1 - oy),
+                        _ => (w - 1 - oy, ox),
+                    };
+                    for k in 0..n {
+                        want[(oy * ow + ox) * n + k] = src[(y * w + x) * n + k];
+                    }
+                }
+            }
+            assert!(got == want, "{w}x{h}x{n} q={q}");
+        }
+    }
+}
+

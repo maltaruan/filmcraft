@@ -823,23 +823,37 @@ fn crop_plane<T: Copy + Default>(src: &[T], w: usize, h: usize, n: usize, r: Reg
 }
 
 /// A `w`×`h` plane of `n`-element pixels turned clockwise by `q` (1–3) quarter turns.
+///
+/// Works in 64×64 tiles of the output: a quarter turn reads the source down its columns, and a
+/// tile keeps those reads within a few dozen source rows instead of striding through the whole
+/// plane for every output pixel (a 4K frame per row otherwise misses the cache on each read).
 fn rotate_plane<T: Copy + Default + Send + Sync>(src: &[T], w: usize, h: usize, n: usize, q: u8) -> Vec<T> {
+    const TILE: usize = 64;
     let mut out = vec![T::default(); w * h * n];
     if w == 0 || h == 0 || src.len() < w * h * n {
         return out;
     }
     // output width: h for a quarter / three-quarter turn
     let ow = if q % 2 == 1 { h } else { w };
-    out.par_chunks_mut(ow * n).enumerate().for_each(|(oy, row)| {
-        for ox in 0..ow {
-            // the source pixel shown at (ox, oy)
-            let (x, y) = match q {
-                1 => (oy, h - 1 - ox),
-                2 => (w - 1 - ox, h - 1 - oy),
-                _ => (w - 1 - oy, ox),
-            };
-            let s = (y * w + x) * n;
-            row[ox * n..ox * n + n].copy_from_slice(&src[s..s + n]);
+    out.par_chunks_mut(ow * n * TILE).enumerate().for_each(|(band, rows)| {
+        let oy0 = band * TILE;
+        for ox0 in (0..ow).step_by(TILE) {
+            let ox1 = (ox0 + TILE).min(ow);
+            for (dy, row) in rows.chunks_mut(ow * n).enumerate() {
+                let oy = oy0 + dy;
+                for ox in ox0..ox1 {
+                    // the source pixel shown at (ox, oy)
+                    let (x, y) = match q {
+                        1 => (oy, h - 1 - ox),
+                        2 => (w - 1 - ox, h - 1 - oy),
+                        _ => (w - 1 - oy, ox),
+                    };
+                    let s = (y * w + x) * n;
+                    if let (Some(d), Some(p)) = (row.get_mut(ox * n..ox * n + n), src.get(s..s + n)) {
+                        d.copy_from_slice(p);
+                    }
+                }
+            }
         }
     });
     out
