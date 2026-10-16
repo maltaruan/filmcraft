@@ -254,7 +254,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
             "Fill frame",
             &["Clip", "Video Options"],
             None,
-            r#"{"clips":[id]?,"focus":[x,y]? (0–1 of the picture: the point to keep nearest the frame centre)}"#,
+            r#"{"clips":[id]?,"focus":[x,y]? (0–1 of the picture: the point to keep nearest the frame centre),"focusKeys":[{"seconds":f,"focus":[x,y]}]? (a moving focus: one Position keyframe per sequence time, smoothed)}"#,
             has_selection,
             |s, p| fit_fill(s, p, true),
         ),
