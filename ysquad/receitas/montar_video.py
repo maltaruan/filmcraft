@@ -526,6 +526,7 @@ def main():
     a.add_argument("--musica-abaixa", type=float, default=-4.5,
                    help="quanto a música desce sob a fala (dB); -4,5 põe a trilha ~15 dB abaixo da voz, medido num reel de referência do Ruan (o -12 antigo deixava ~22, baixa demais)")
     a.add_argument("--musica-db", type=float, default=-18.0, help="nível da música sem fala")
+    a.add_argument("--musica-saida", type=float, default=1.5, help="fade de saída da trilha no fim do vídeo, em segundos (0 = corta seco)")
     a.add_argument("--sem-voz", action="store_true")
     a.add_argument("--sabor", help="converter o log pela LUT oficial da Sony (LC-709, LC-709TypeA...) em vez do modo neutro")
     a.add_argument("--sem-log", action="store_true")
@@ -637,6 +638,9 @@ def main():
                                                               # também (o resto que tem som, efeito, já é tipado)
                                                               "ducking.againstUntyped": True}})
         duck = m.run("essentialSound.generateDucking", {"clips": mus})
+        if o.musica_saida > 0:  # a trilha acabava cortada no último quadro (TecDiesel v5, 10/11)
+            for cid in mus:
+                m.run("sequence.applyAudioTransition", {"clip": cid, "effect": "constant_power", "frames": round(o.musica_saida * 30), "edge": "out"})
         print(f"música: ducking {json.dumps(duck)[:200]}", file=sys.stderr)
 
     if viva:
