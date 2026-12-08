@@ -174,7 +174,7 @@ def converter_celular(m, video, item, clipes, pasta):
         subprocess.run([sys.executable, "-I", cor, cube], capture_output=True, text=True, check=True)
     m.run("clip.interpretFootage", {"items": [item], "colorSpace": "rec709"})
     for cid in clipes:
-        m.run("effects.apply", {"clips": [cid], "effect": "Lumetri Color"})
+        m.run("effects.apply", {"clips": [cid], "effect": "lumetri"})
         m.run("lumetri.setInputLut", {"clip": cid, "path": cube})
     print(f"celular: {os.path.basename(video)} em HLG, convertido como o celular mostra", file=sys.stderr)
     return True
@@ -596,11 +596,11 @@ def main():
     hlg = not cube and not o.sem_celular and converter_celular(m, video_do_fcpxml(xml[0]), clipes[0]["item"], ids, o.corte)
     if cube:
         for cid in ids:
-            m.run("effects.apply", {"clips": [cid], "effect": "Lumetri Color"})
+            m.run("effects.apply", {"clips": [cid], "effect": "lumetri"})
             m.run("lumetri.setInputLut", {"clip": cid, "path": cube})
     if o.cor:
         if not (cube or hlg):  # em log e no celular o Lumetri da conversão já está no clipe
-            m.run("effects.apply", {"clips": ids, "effect": "Lumetri Color"})
+            m.run("effects.apply", {"clips": ids, "effect": "lumetri"})
         for cid in ids:
             for k, v in COR.items():
                 m.run("effects.setParam", {"clip": cid, "effect": "lumetri", "param": k, "value": v})
