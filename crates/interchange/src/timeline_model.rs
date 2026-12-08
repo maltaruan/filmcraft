@@ -1094,6 +1094,8 @@ pub(crate) fn import_fcpxml(text: &str, opts: &crate::ImportOptions, report: &mu
     let mut imported = import_shared(text, opts, report, craft_timeline::fcpxml::import_with_report_limit)?;
     report_unusable_fcpxml_lanes(text, report);
     apply_fcpxml_adjust_conform(text, &mut imported, report);
+    // ySquad: <title> → caption track (craft-timeline skips titles)
+    crate::fcpxml_titles::apply(text, &mut imported, report);
     Ok(imported)
 }
 pub(crate) fn export_fcpxml(project: &film::Project, seq: film::ItemId, opts: &crate::ExportOptions, report: &mut crate::Report) -> crate::Result<String> {
