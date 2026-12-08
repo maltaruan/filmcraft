@@ -307,8 +307,8 @@ def aplicar_efeitos(m, corte, xml, clipes, focos, quadro, celular=True, zoom_cor
             t_fim = t_ini + (fim - ini) / TPS
             midia = lambda t: ini + round((t - t_ini) * TPS)
             transform_no_rosto(c, ini)
-            m.run("effects.setParam", {"clip": cid, "effect": "transform", "param": "shutter_override", "value": True})
-            m.run("effects.setParam", {"clip": cid, "effect": "transform", "param": "shutter_angle", "value": 360.0})
+            # sem desfoque de movimento: o FilmCraft até 0.26 não o desenhava na placa (os vídeos aprovados
+            # saíram nítidos) e o oficial novo o desenha no processador, 2,3x mais lento (Ruan, 08/12/2026)
             nivel, livre = 100.0, t_ini
             if k in emendas:  # Volta: o trecho chega no pico, onde o anterior parou, e abre até 100
                 kf(cid, "transform", "scale_height", ini, pico, "bezier")
